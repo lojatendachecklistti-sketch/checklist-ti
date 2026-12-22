@@ -2,7 +2,10 @@
 "use strict";
 // Estado e lógica principal da aplicação
 
-const DEFAULT_URL = "https://defaultd685b1be26d44fc289b26333f4469d.11.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/8d132a623ef64376b6392fd620b80610/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=m99ubwzbeHbjhPto-135KY1zl1x5q9PG67oJXPlYaJI";
+// Repositório PRIVADO onde as vistorias são gravadas (usuario/repositorio)
+const GH_REPO = "SEU_USUARIO/checklist-dados";
+const GH_TOKEN_KEY = 'ti-gh-token'; // a chave fica só no aparelho, nunca no código
+const DEFAULT_URL = "https://api.github.com/repos/" + GH_REPO;
 const BACKEND_URL_KEY = 'ti-backend-url-v2'; // ignora a URL antiga gravada nos aparelhos
 const PENDING_QUEUE_KEY = 'ti-pending-queue';
 

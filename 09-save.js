@@ -115,6 +115,7 @@ async function doSave() {
     extras: window.Pro ? Pro.exportExtras() : undefined
   };
 
+  ensureGitHubToken();
   SaveStatus.set('syncing');
   try {
     showToast('Sincronizando com a planilha...', 'info');
@@ -123,7 +124,6 @@ async function doSave() {
     localStorage.removeItem('checklist-draft');
     SaveStatus.set('synced');
     showToast(`Vistoria sincronizada: ${payload.itens.length} itens + ${payload.impressoras.length} impressora(s).`, 'success');
-    maybeAutoSendEmailFromSave();
   } catch (e) {
     enqueuePendingSave(request);
     SaveStatus.set('queued');

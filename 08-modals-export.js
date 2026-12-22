@@ -281,7 +281,7 @@ function openSavedSubmissionsModal() {
 }
 
 function getBackendUrl() {
-  return (localStorage.getItem(BACKEND_URL_KEY) || document.getElementById('cfgUrl')?.value || DEFAULT_URL || '').trim();
+  return DEFAULT_URL.startsWith('https://') ? DEFAULT_URL : '';
 }
 
 function buildChecklistRows(payload) {
@@ -347,25 +347,21 @@ function savePendingQueue(list) {
 }
 
 function enqueuePendingSave(payload) {
+  if (payload.action !== 'saveChecklist') return;
   const queue = loadPendingQueue();
   queue.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2,8)}`, createdAt: new Date().toISOString(), payload });
   savePendingQueue(queue);
 }
 
 async function postBackend(payload) {
-  const url = getBackendUrl();
-  if (!url) throw new Error('BACKEND_URL_NOT_CONFIGURED');
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-    body: JSON.stringify(payload)
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const text = await response.text();
-  let result = {};
-  try { result = text ? JSON.parse(text) : {}; } catch (_) {}
-  if (result.status === 'ERROR') throw new Error(result.message || 'ERRO_NO_FLUXO');
-  return result;
+  if (payload.action !== 'saveChecklist') throw new Error('EMAIL_INDISPONIVEL');
+  return gravarNoBanco(payload);
+}
+
+function ensureGitHubToken() {
+  if (localStorage.getItem(GH_TOKEN_KEY)) return;
+  const token = (window.prompt('Cole a chave de acesso do GitHub (só na primeira vez):') || '').trim();
+  if (token) localStorage.setItem(GH_TOKEN_KEY, token);
 }
 
 let retryRunning = false;
