@@ -362,28 +362,45 @@ async function postBackend(payload) {
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const text = await response.text();
-  try { return text ? JSON.parse(text) : {}; } catch (_) { return {}; }
+  let result = {};
+  try { result = text ? JSON.parse(text) : {}; } catch (_) {}
+  if (result.status === 'ERROR') throw new Error(result.message || 'ERRO_NO_FLUXO');
+  return result;
 }
 
-async function retryPendingSaves() {
+let retryRunning = false;
+async function retryPendingSaves(silent = false) {
+  if (retryRunning) return;
   const queue = loadPendingQueue();
   if (!queue.length) {
-    showToast('Não há pendências para reenviar.', 'info');
+    if (silent !== true) showToast('Não há pendências para reenviar.', 'info');
     return;
   }
-  let ok = 0;
-  const remaining = [];
-  for (const entry of queue) {
-    try { await postBackend(entry.payload); ok++; }
-    catch (e) { remaining.push(entry); }
+  retryRunning = true;
+  const sent = new Set();
+  try {
+    for (const entry of queue) {
+      // envioId fixo por item da fila: a planilha ignora reenvios repetidos
+      entry.payload.envioId = entry.payload.envioId || entry.id;
+      try { await postBackend(entry.payload); sent.add(entry.id); }
+      catch (e) { console.warn('[Checklist TI] Reenvio falhou:', entry.payload.action, e.message); }
+    }
+  } finally {
+    // relê a fila para não apagar o que entrou durante o reenvio
+    const remaining = loadPendingQueue().filter(e => !sent.has(e.id));
+    savePendingQueue(remaining);
+    retryRunning = false;
+    if (typeof SaveStatus !== 'undefined') {
+      if (remaining.length) SaveStatus.set('queued');
+      else if (sent.size) SaveStatus.set('synced');
+    }
+    if (silent !== true || sent.size) showToast(remaining.length ? `${sent.size} pendência(s) enviada(s); ${remaining.length} ainda aguardando.` : `${sent.size} pendência(s) enviada(s) com sucesso.`, remaining.length ? 'info' : 'success');
   }
-  savePendingQueue(remaining);
-  if (typeof SaveStatus !== 'undefined') {
-    if (remaining.length) SaveStatus.set('queued');
-    else if (ok) SaveStatus.set('synced');
-  }
-  showToast(remaining.length ? `${ok} pendência(s) enviada(s); ${remaining.length} ainda aguardando.` : `${ok} pendência(s) enviada(s) com sucesso.`, remaining.length ? 'info' : 'success');
 }
+
+// Tenta esvaziar a fila ao abrir o app e ao voltar para ele
+window.addEventListener('load', () => setTimeout(() => retryPendingSaves(true), 4000));
+document.addEventListener('visibilitychange', () => { if (!document.hidden && navigator.onLine) retryPendingSaves(true); });
 
 function importChecklistBackup() {
   const input = document.createElement('input');
