@@ -843,46 +843,76 @@ Gerado em: ${new Date().toLocaleString('pt-BR')}`;
 }
 
 
-/* Banco de dados no Firebase (Firestore): técnicos só enviam, somente o ADM lê. */
-const FS_RAIZ = () => `projects/${FIREBASE.projectId}/databases/(default)/documents`;
-const FS_URL = () => `https://firestore.googleapis.com/v1/${FS_RAIZ()}`;
-const bancoConfigurado = () => !FIREBASE.apiKey.startsWith('COLE') && !FIREBASE.projectId.startsWith('COLE');
+/* Banco de dados dentro do app (IndexedDB): sem servidor e sem conta. */
+const SENHA_ADM = '7828'; // protege só a tela; o código é visível
 
-// Cria o registro (sem login). O horário é o do servidor; reenviar o mesmo envioId não duplica.
-async function gravarNoBanco(p) {
-  if (!bancoConfigurado()) throw new Error('BANCO_NAO_CONFIGURADO');
-  const dados = JSON.stringify({ headers: p.headers, rows: p.rows, printerRows: p.printerRows || [] });
-  const res = await fetch(`${FS_URL()}:commit?key=${FIREBASE.apiKey}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ writes: [{
-      update: { name: `${FS_RAIZ()}/vistorias/${encodeURIComponent(p.envioId)}`, fields: { dados: { stringValue: dados } } },
-      updateTransforms: [{ fieldPath: 'recebidoEm', setToServerValue: 'REQUEST_TIME' }],
-      currentDocument: { exists: false }
-    }] })
+function banco(modo, acao) {
+  return new Promise((ok, erro) => {
+    const abrir = indexedDB.open('checklist-banco', 1);
+    abrir.onupgradeneeded = () => abrir.result.createObjectStore('vistorias', { keyPath: 'envioId' });
+    abrir.onerror = () => erro(abrir.error);
+    abrir.onsuccess = () => {
+      const db = abrir.result, tx = db.transaction('vistorias', modo);
+      const pedido = acao(tx.objectStore('vistorias'));
+      tx.oncomplete = () => { db.close(); ok(pedido && pedido.result); };
+      tx.onerror = tx.onabort = () => { db.close(); erro(tx.error); };
+    };
   });
-  if (res.ok || res.status === 409) return { status: 'OK' };
-  throw new Error(`Banco ${res.status}`);
+}
+const listarBanco = async () => (await banco('readonly', s => s.getAll())).sort((a, b) => a.salvoEm - b.salvoEm);
+
+async function gravarNoBanco(p) {
+  await banco('readwrite', s => s.put({ envioId: p.envioId, salvoEm: Date.now(), meu: true, enviado: false,
+    headers: p.headers, rows: p.rows, printerRows: p.printerRows || [] }));
+  mostrarAvisoEnvio();
+  return { status: 'OK' };
 }
 
-let admToken = '';
-async function loginAdm(email, password) {
-  const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${FIREBASE.apiKey}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password, returnSecureToken: true }) });
-  if (!res.ok) throw new Error('E-mail ou senha incorretos');
-  admToken = (await res.json()).idToken;
+// Gera um arquivo com as vistorias deste aparelho e abre o compartilhamento (WhatsApp, e-mail…)
+async function enviarAoAdm() {
+  const meus = (await listarBanco()).filter(r => r.meu);
+  if (!meus.length) { showToast('Nenhuma vistoria salva neste aparelho.', 'info'); return; }
+  const novos = meus.filter(r => !r.enviado);
+  const lote = novos.length ? novos : meus;
+  const arquivo = new File([JSON.stringify({ tipo: 'checklist-ti', vistorias: lote })],
+    `vistorias-${new Date().toISOString().slice(0, 16).replace(/:/g, '-')}.txt`, { type: 'text/plain' });
+  try {
+    if (navigator.canShare?.({ files: [arquivo] })) await navigator.share({ files: [arquivo], title: 'Vistorias TI' });
+    else {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(arquivo); link.download = arquivo.name; link.click();
+      showToast('Arquivo baixado. Mande para o ADM.', 'info');
+    }
+  } catch (e) { return; } // cancelou o envio
+  for (const r of lote) await banco('readwrite', s => s.put({ ...r, enviado: true }));
+  document.getElementById('avisoEnvio')?.remove();
 }
 
-// Busca só o que chegou depois de "desde", para gastar pouca cota
-async function buscarNovos(desde) {
-  const q = { from: [{ collectionId: 'vistorias' }], orderBy: [{ field: { fieldPath: 'recebidoEm' } }] };
-  if (desde) q.where = { fieldFilter: { field: { fieldPath: 'recebidoEm' }, op: 'GREATER_THAN', value: { timestampValue: desde } } };
-  const res = await fetch(`${FS_URL()}:runQuery`, { method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admToken}` },
-    body: JSON.stringify({ structuredQuery: q }) });
-  if (!res.ok) throw new Error(res.status === 403 ? 'Este usuário não é o ADM' : res.status === 401 ? 'Sessão expirada, entre novamente' : `Banco ${res.status}`);
-  return (await res.json()).filter(r => r.document).map(r => ({
-    ...JSON.parse(r.document.fields.dados.stringValue), recebidoEm: r.document.fields.recebidoEm.timestampValue }));
+function mostrarAvisoEnvio() {
+  if (document.getElementById('avisoEnvio')) return;
+  const b = document.createElement('button');
+  b.id = 'avisoEnvio'; b.textContent = 'Enviar ao ADM';
+  b.style.cssText = 'position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 84px);z-index:250;padding:14px;border-radius:12px;background:var(--accent);color:var(--accent-contrast);font-weight:600';
+  b.onclick = enviarAoAdm;
+  document.body.appendChild(b);
+}
+
+async function importarArquivos(arquivos) {
+  const existentes = new Set((await listarBanco()).map(r => r.envioId));
+  let novas = 0, falhas = 0;
+  for (const f of arquivos) {
+    try {
+      const dados = JSON.parse(await f.text());
+      if (dados.tipo !== 'checklist-ti') throw new Error('outro arquivo');
+      for (const r of dados.vistorias) {
+        if (existentes.has(r.envioId)) continue; // repetida
+        if (!r.envioId || !Array.isArray(r.rows) || !Array.isArray(r.printerRows)) throw new Error('inválida');
+        await banco('readwrite', s => s.put({ ...r, meu: false }));
+        existentes.add(r.envioId); novas++;
+      }
+    } catch (e) { falhas++; }
+  }
+  showToast(`${novas} vistoria(s) importada(s)${falhas ? `, ${falhas} arquivo(s) inválido(s)` : ''}.`, falhas ? 'error' : 'success');
 }
 
 const normalizar = s => /^cr/i.test(s) ? 'crit' : /^(aten|warn)/i.test(s) ? 'warn' : /^ok/i.test(s) ? 'ok' : 'na';
@@ -914,21 +944,19 @@ function abrirBanco() {
   tela.append(topo, corpo);
   document.body.appendChild(tela);
 
-  const email = el('input', undefined, campoCss), senha = el('input', undefined, campoCss);
-  email.type = 'email'; email.value = State.user.email || ''; email.placeholder = 'E-mail do ADM';
-  senha.type = 'password'; senha.placeholder = 'Senha do ADM';
-  const aviso = el('p', bancoConfigurado() ? 'Acesso somente do administrador' : 'Banco ainda não configurado no 03-config.js');
+  const senha = el('input', undefined, campoCss);
+  senha.type = 'password'; senha.inputMode = 'numeric'; senha.placeholder = 'Senha do ADM';
+  const aviso = el('p', 'Acesso somente do administrador');
   const entrar = el('button', 'Entrar', botaoCss + ';width:100%');
   entrar.onclick = async () => {
-    entrar.disabled = true;
-    try { await loginAdm(email.value.trim(), senha.value); await painel(); }
-    catch (e) { aviso.textContent = e.message; aviso.style.color = 'var(--crit)'; entrar.disabled = false; }
+    if (senha.value !== SENHA_ADM) { aviso.textContent = 'Senha incorreta'; aviso.style.color = 'var(--crit)'; return; }
+    try { await painel(); } catch (e) { aviso.textContent = `Erro no banco: ${e.message}`; }
   };
   senha.onkeydown = e => { if (e.key === 'Enter') entrar.onclick(); };
-  corpo.append(aviso, email, senha, entrar);
+  corpo.append(aviso, senha, entrar);
 
   async function painel() {
-    const registros = await buscarNovos();
+    let registros = await listarBanco();
     const filtros = {};
     const status = el('div', '', 'color:var(--text-secondary);margin-bottom:8px');
     const areaFiltros = el('div', undefined, 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 8px');
@@ -1019,19 +1047,17 @@ function abrirBanco() {
       XLSX.writeFile(wb, 'vistorias.xlsx');
     };
 
-    const marcar = () => { status.textContent = `Atualizado às ${new Date().toLocaleTimeString('pt-BR')}`; };
-    desenhar(); marcar();
-    let ocupado = false;
-    const relogio = setInterval(async () => {
-      if (!tela.isConnected) return clearInterval(relogio);
-      if (document.hidden || ocupado) return;
-      ocupado = true;
-      try {
-        const novos = await buscarNovos(registros.at(-1)?.recebidoEm);
-        if (novos.length) { registros.push(...novos); desenhar(); }
-        marcar();
-      } catch (e) { status.textContent = `Sem atualização: ${e.message}`; }
-      ocupado = false;
-    }, 10000);
+    const contar = () => { status.textContent = `${registros.length} vistoria(s) no banco deste aparelho`; };
+    const escolher = el('input');
+    escolher.type = 'file'; escolher.multiple = true; escolher.accept = '.txt,text/plain'; escolher.hidden = true;
+    escolher.onchange = async () => {
+      await importarArquivos([...escolher.files]);
+      escolher.value = '';
+      registros = await listarBanco(); desenhar(); contar();
+    };
+    const importar = el('button', 'Importar dos técnicos', botaoCss + ';margin:0 0 12px 8px');
+    importar.onclick = () => escolher.click();
+    excel.after(importar, escolher);
+    desenhar(); contar();
   }
 }

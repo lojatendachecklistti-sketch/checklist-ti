@@ -117,12 +117,12 @@ async function doSave() {
 
   SaveStatus.set('syncing');
   try {
-    showToast('Sincronizando com a planilha...', 'info');
+    showToast('Salvando no app...', 'info');
     await postBackend(request);
     cancelDraftWrite();
     localStorage.removeItem('checklist-draft');
     SaveStatus.set('synced');
-    showToast(`Vistoria sincronizada: ${payload.itens.length} itens + ${payload.impressoras.length} impressora(s).`, 'success');
+    showToast(`Vistoria salva no app: ${payload.itens.length} itens + ${payload.impressoras.length} impressora(s).`, 'success');
   } catch (e) {
     enqueuePendingSave(request);
     SaveStatus.set('queued');

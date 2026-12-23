@@ -2,12 +2,7 @@
 "use strict";
 // Estado e lógica principal da aplicação
 
-// Dados do seu projeto Firebase (Configurações do projeto > Geral)
-const FIREBASE = {
-  apiKey: 'COLE_A_CHAVE_DA_API_WEB',
-  projectId: 'COLE_O_ID_DO_PROJETO'
-};
-const DEFAULT_URL = 'https://firestore.googleapis.com';
+const DEFAULT_URL = ''; // o banco fica dentro do app
 const BACKEND_URL_KEY = 'ti-backend-url-v2'; // ignora a URL antiga gravada nos aparelhos
 const PENDING_QUEUE_KEY = 'ti-pending-queue';
 
