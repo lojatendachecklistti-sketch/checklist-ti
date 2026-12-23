@@ -3,7 +3,8 @@
 // Estado e lógica principal da aplicação
 
 // Repositório PRIVADO onde as vistorias são gravadas (usuario/repositorio)
-const GH_REPO = "SEU_USUARIO/checklist-dados";
+// No GitHub Pages o usuário é descoberto pelo endereço do app
+const GH_REPO = (location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : 'SEU_USUARIO') + '/checklist-dados';
 const GH_TOKEN_KEY = 'ti-gh-token'; // a chave fica só no aparelho, nunca no código
 const DEFAULT_URL = "https://api.github.com/repos/" + GH_REPO;
 const BACKEND_URL_KEY = 'ti-backend-url-v2'; // ignora a URL antiga gravada nos aparelhos

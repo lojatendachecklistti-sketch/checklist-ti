@@ -207,7 +207,8 @@ function persistSavedSubmission(payload, status = 'Salvo') {
     notes: '',
     from: State.user.email || 'sem-login',
     summary,
-    itens: payload.itens || []
+    itens: payload.itens || [],
+    impressoras: payload.impressoras || []
   };
   const list = loadSavedSubmissions();
   list.unshift(record);
@@ -906,65 +907,132 @@ async function gravarNoBanco(p) {
   throw new Error('PLANILHA_OCUPADA');
 }
 
-async function abrirBanco() {
-  if (!State.user.isAdmin) return;
+/* Painel da Coordenação (senha 7828). Obs.: a senha só protege a tela, pois o código é visível. */
+const SENHA_COORD = '7828';
+
+function vistoriasDoGitHub(wb) {
+  const grupos = new Map();
+  for (const nome of ['Checklist', 'Impressoras']) {
+    for (const r of linhasDaAba(wb, nome).slice(1)) {
+      const id = r[r.length - 1];
+      if (!grupos.has(id)) grupos.set(id, { loja: r[0], data: r[1], resp: r[2], itens: [] });
+      grupos.get(id).itens.push(nome === 'Checklist'
+        ? { titulo: `${r[4]} · ${r[5]}`, status: r[6], obs: r[8] }
+        : { titulo: `Impressora ${r[4]} (${r[5]})`, status: r[9], obs: r[10] });
+    }
+  }
+  return [...grupos.values()].reverse();
+}
+
+function vistoriasDoAparelho() {
+  return loadSavedSubmissions().map(s => ({
+    loja: s.loja, data: s.data, resp: s.responsavel,
+    itens: (s.itens || []).map(i => ({ titulo: `${i.secao} · ${i.item}`, status: i.status, obs: i.observacao }))
+      .concat((s.impressoras || []).map(i => ({ titulo: `Impressora ${i.serie} (${i.modelo})`, status: i.status, obs: i.observacao })))
+  }));
+}
+
+function abrirBanco() {
   document.getElementById('telaBanco')?.remove();
-  const tela = document.createElement('div');
-  tela.style.cssText = 'position:fixed;inset:0;z-index:10000;overflow:auto;background:#fff;color:#111;padding:calc(env(safe-area-inset-top,0px) + 12px) 12px 24px;font-size:14px';
-  tela.id = 'telaBanco';
   const el = (tag, texto, css) => {
     const n = document.createElement(tag);
-    n.textContent = texto || ''; if (css) n.style.cssText = css;
+    if (texto !== undefined) n.textContent = texto;
+    if (css) n.style.cssText = css;
     return n;
   };
-  const estiloBotao = 'padding:10px 14px;margin:0 8px 8px 0;border:1px solid #1a56db;border-radius:8px;background:#fff;color:#1a56db';
-  const fechar = el('button', 'Fechar', estiloBotao), baixar = el('button', 'Baixar Excel', estiloBotao);
-  const busca = el('input', '', 'width:100%;box-sizing:border-box;padding:10px;margin:8px 0;border:1px solid #ccc;border-radius:8px;background:#fff;color:#111');
-  busca.placeholder = 'Buscar loja, data ou responsável';
-  const resumo = el('p', 'Carregando…'), lista = el('div');
-  tela.append(el('h2', 'Banco de vistorias'), fechar, baixar, busca, resumo, lista);
-  document.body.appendChild(tela);
+  const campoCss = 'width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a;font-size:16px';
+  const botaoCss = 'padding:11px 14px;border:0;border-radius:10px;background:#0b2a5b;color:#fff;font-weight:600;font-size:14px';
+  const tela = el('div', undefined, 'position:fixed;inset:0;z-index:10000;overflow:auto;background:#eef2f7;color:#0f172a;font-size:14px');
+  tela.id = 'telaBanco';
+  const topo = el('div', undefined, 'background:#0b2a5b;color:#fff;border-bottom:4px solid #f59e0b;padding:calc(env(safe-area-inset-top,0px) + 14px) 16px 14px;display:flex;justify-content:space-between;align-items:center');
+  const titulo = el('div');
+  titulo.append(el('div', 'COORDENAÇÃO DE TI', 'font-size:11px;letter-spacing:2px;color:#fbbf24'), el('div', 'Painel de vistorias', 'font-size:20px;font-weight:700'));
+  const fechar = el('button', 'Sair', 'padding:8px 14px;border:1px solid #ffffff66;border-radius:8px;background:none;color:#fff');
   fechar.onclick = () => tela.remove();
-  if (!localStorage.getItem(GH_TOKEN_KEY)) {
-    resumo.textContent = 'Cole a chave de acesso do GitHub (só na primeira vez):';
-    const campo = el('input', '', busca.style.cssText), ok = el('button', 'Entrar', estiloBotao);
-    campo.type = 'password';
-    ok.onclick = () => {
-      if (!campo.value.trim()) return;
-      localStorage.setItem(GH_TOKEN_KEY, campo.value.trim());
-      abrirBanco();
-    };
-    lista.append(campo, ok);
-    return;
-  }
-  try {
-    if (GH_REPO.startsWith('SEU_USUARIO')) throw new Error('falta trocar SEU_USUARIO no 03-config.js');
-    const { wb } = await lerBanco();
-    baixar.onclick = () => XLSX.writeFile(wb, 'vistorias.xlsx');
-    const grupos = new Map();
-    for (const nome of ['Checklist', 'Impressoras']) {
-      for (const r of linhasDaAba(wb, nome).slice(1)) {
-        const id = r[r.length - 1];
-        if (!grupos.has(id)) grupos.set(id, { loja: r[0], data: r[1], resp: r[2], itens: [] });
-        grupos.get(id).itens.push(nome === 'Checklist'
-          ? { texto: `${r[4]} · ${r[5]}: ${r[6]} ${r[8]}`, status: r[6] }
-          : { texto: `Impressora ${r[4]} (${r[5]}): ${r[9]} ${r[10]}`, status: r[9] });
+  topo.append(titulo, fechar);
+  const corpo = el('div', undefined, 'padding:16px;max-width:720px;margin:0 auto');
+  tela.append(topo, corpo);
+  document.body.appendChild(tela);
+
+  const senha = el('input', undefined, campoCss + ';text-align:center;letter-spacing:8px');
+  senha.type = 'password'; senha.inputMode = 'numeric'; senha.maxLength = 4;
+  const aviso = el('p', 'Digite a senha da coordenação', 'text-align:center');
+  const entrar = el('button', 'Entrar', botaoCss + ';width:100%;margin-top:10px');
+  entrar.onclick = () => {
+    if (senha.value === SENHA_COORD) return mostrarPainel();
+    aviso.textContent = 'Senha incorreta'; aviso.style.color = '#b91c1c'; senha.value = '';
+  };
+  senha.onkeydown = e => { if (e.key === 'Enter') entrar.onclick(); };
+  corpo.append(aviso, senha, entrar);
+  senha.focus();
+
+  async function mostrarPainel() {
+    corpo.replaceChildren(el('p', 'Carregando…'));
+    let todas, wb, origem;
+    if (localStorage.getItem(GH_TOKEN_KEY)) {
+      try {
+        ({ wb } = await lerBanco());
+        todas = vistoriasDoGitHub(wb);
+        origem = 'Dados de todos os aparelhos (GitHub).';
+      } catch (e) { origem = `GitHub indisponível (${e.message}). Mostrando só este aparelho.`; }
+    } else origem = 'Mostrando só as vistorias deste aparelho.';
+    if (!todas) todas = vistoriasDoAparelho();
+
+    const todos = todas.flatMap(v => v.itens);
+    const kpis = el('div', undefined, 'display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:12px 0');
+    [['Vistorias', todas.length, '#0b2a5b'], ['Lojas', new Set(todas.map(v => v.loja)).size, '#0b2a5b'],
+     ['Críticos', todos.filter(i => i.status === 'crit').length, '#b91c1c'], ['Atenção', todos.filter(i => i.status === 'warn').length, '#b45309']]
+      .forEach(([nome, n, cor]) => {
+        const c = el('div', undefined, `background:#fff;border-radius:12px;padding:12px;border-left:5px solid ${cor}`);
+        c.append(el('div', String(n), `font-size:26px;font-weight:700;color:${cor}`), el('div', nome));
+        kpis.append(c);
+      });
+
+    const barra = el('div', undefined, 'display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap');
+    const excel = el('button', 'Baixar Excel', botaoCss);
+    excel.onclick = () => {
+      let arquivo = wb;
+      if (!arquivo) {
+        arquivo = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(arquivo, XLSX.utils.aoa_to_sheet([['Loja', 'Data', 'Responsável', 'Item', 'Status', 'Observação']]
+          .concat(todas.flatMap(v => v.itens.map(i => [v.loja, v.data, v.resp, i.titulo, i.status, i.obs])))), 'Checklist');
       }
-    }
-    const todas = [...grupos.values()].reverse();
+      XLSX.writeFile(arquivo, 'vistorias.xlsx');
+    };
+    const conectar = el('button', 'Conectar GitHub', botaoCss + ';background:#475569');
+    conectar.onclick = () => {
+      const campo = el('input', undefined, campoCss), ok = el('button', 'Salvar chave', botaoCss);
+      campo.type = 'password'; campo.placeholder = 'Cole a chave do GitHub';
+      ok.onclick = () => { if (campo.value.trim()) { localStorage.setItem(GH_TOKEN_KEY, campo.value.trim()); mostrarPainel(); } };
+      conectar.replaceWith(campo, ok);
+    };
+    barra.append(excel, conectar);
+
+    const busca = el('input', undefined, campoCss);
+    busca.placeholder = 'Buscar loja, data ou responsável';
+    const lista = el('div', undefined, 'margin-top:12px');
+    const cores = { crit: '#b91c1c', warn: '#b45309', ok: '#15803d' };
+    const nomes = { crit: 'CRÍTICO', warn: 'ATENÇÃO', ok: 'OK' };
     const mostrar = () => {
       const q = busca.value.toLowerCase();
       const achadas = todas.filter(v => `${v.loja} ${v.data} ${v.resp}`.toLowerCase().includes(q));
-      resumo.textContent = `${achadas.length} vistoria(s)`;
-      lista.replaceChildren(...achadas.map(v => {
-        const d = el('details', '', 'border:1px solid #ddd;border-radius:8px;padding:10px;margin-bottom:8px');
+      lista.replaceChildren(...(achadas.length ? achadas.map(v => {
         const crit = v.itens.filter(i => i.status === 'crit').length;
-        d.append(el('summary', `${v.loja || 'Sem loja'} · ${v.data} · ${v.resp} · ${crit} crítico(s)`));
-        v.itens.forEach(i => d.append(el('div', i.texto, 'padding:4px 0;border-top:1px solid #eee')));
+        const d = el('details', undefined, `background:#fff;border-radius:12px;padding:12px;margin-bottom:10px;border-left:5px solid ${crit ? cores.crit : cores.ok}`);
+        const s = el('summary');
+        s.append(el('b', v.loja || 'Sem loja'), el('div', `${v.data} · ${v.resp} · ${crit} crítico(s)`, 'color:#475569'));
+        d.append(s);
+        v.itens.forEach(i => {
+          const linha = el('div', undefined, 'padding:8px 0;border-top:1px solid #e2e8f0;margin-top:6px');
+          linha.append(el('span', nomes[i.status] || i.status, `font-size:11px;font-weight:700;margin-right:6px;color:${cores[i.status] || '#475569'}`),
+            el('span', `${i.titulo}${i.obs ? ' — ' + i.obs : ''}`));
+          d.append(linha);
+        });
         return d;
-      }));
+      }) : [el('p', 'Nenhuma vistoria encontrada.')]));
     };
     busca.oninput = mostrar;
+    corpo.replaceChildren(el('div', origem, 'color:#475569'), kpis, barra, busca, lista);
     mostrar();
-  } catch (e) { resumo.textContent = `Não foi possível abrir o banco: ${e.message}`; }
+  }
 }
