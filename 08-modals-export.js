@@ -207,8 +207,7 @@ function persistSavedSubmission(payload, status = 'Salvo') {
     notes: '',
     from: State.user.email || 'sem-login',
     summary,
-    itens: payload.itens || [],
-    impressoras: payload.impressoras || []
+    itens: payload.itens || []
   };
   const list = loadSavedSubmissions();
   list.unshift(record);
@@ -282,7 +281,7 @@ function openSavedSubmissionsModal() {
 }
 
 function getBackendUrl() {
-  return DEFAULT_URL.startsWith('https://') ? DEFAULT_URL : '';
+  return (localStorage.getItem(BACKEND_URL_KEY) || document.getElementById('cfgUrl')?.value || DEFAULT_URL || '').trim();
 }
 
 function buildChecklistRows(payload) {
@@ -348,52 +347,43 @@ function savePendingQueue(list) {
 }
 
 function enqueuePendingSave(payload) {
-  if (payload.action !== 'saveChecklist') return;
   const queue = loadPendingQueue();
   queue.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2,8)}`, createdAt: new Date().toISOString(), payload });
   savePendingQueue(queue);
 }
 
 async function postBackend(payload) {
-  if (payload.action !== 'saveChecklist') throw new Error('EMAIL_INDISPONIVEL');
-  return gravarNoBanco(payload);
+  const url = getBackendUrl();
+  if (!url) throw new Error('BACKEND_URL_NOT_CONFIGURED');
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const text = await response.text();
+  try { return text ? JSON.parse(text) : {}; } catch (_) { return {}; }
 }
 
-let retryRunning = false;
-async function retryPendingSaves(silent = false) {
-  if (retryRunning) return;
+async function retryPendingSaves() {
   const queue = loadPendingQueue();
   if (!queue.length) {
-    if (silent !== true) showToast('Não há pendências para reenviar.', 'info');
+    showToast('Não há pendências para reenviar.', 'info');
     return;
   }
-  retryRunning = true;
-  const sent = new Set();
-  try {
-    for (const entry of queue) {
-      // envioId fixo por item da fila: a planilha ignora reenvios repetidos
-      entry.payload.envioId = entry.payload.envioId || entry.id;
-      try { await postBackend(entry.payload); sent.add(entry.id); }
-      catch (e) { console.warn('[Checklist TI] Reenvio falhou:', entry.payload.action, e.message); }
-    }
-  } finally {
-    // relê a fila para não apagar o que entrou durante o reenvio
-    const remaining = loadPendingQueue().filter(e => !sent.has(e.id));
-    savePendingQueue(remaining);
-    retryRunning = false;
-    if (typeof SaveStatus !== 'undefined') {
-      if (remaining.length) SaveStatus.set('queued');
-      else if (sent.size) SaveStatus.set('synced');
-    }
-    if (silent !== true || sent.size) showToast(remaining.length ? `${sent.size} pendência(s) enviada(s); ${remaining.length} ainda aguardando.` : `${sent.size} pendência(s) enviada(s) com sucesso.`, remaining.length ? 'info' : 'success');
+  let ok = 0;
+  const remaining = [];
+  for (const entry of queue) {
+    try { await postBackend(entry.payload); ok++; }
+    catch (e) { remaining.push(entry); }
   }
+  savePendingQueue(remaining);
+  if (typeof SaveStatus !== 'undefined') {
+    if (remaining.length) SaveStatus.set('queued');
+    else if (ok) SaveStatus.set('synced');
+  }
+  showToast(remaining.length ? `${ok} pendência(s) enviada(s); ${remaining.length} ainda aguardando.` : `${ok} pendência(s) enviada(s) com sucesso.`, remaining.length ? 'info' : 'success');
 }
-
-// Tenta esvaziar a fila ao abrir o app, ao voltar para ele, ao reconectar e a cada 30 s
-window.addEventListener('online', () => retryPendingSaves(true));
-setInterval(() => { if (!document.hidden && navigator.onLine) retryPendingSaves(true); }, 30000);
-window.addEventListener('load', () => setTimeout(() => retryPendingSaves(true), 4000));
-document.addEventListener('visibilitychange', () => { if (!document.hidden && navigator.onLine) retryPendingSaves(true); });
 
 function importChecklistBackup() {
   const input = document.createElement('input');
@@ -842,222 +832,3 @@ Gerado em: ${new Date().toLocaleString('pt-BR')}`;
   }
 }
 
-
-/* Banco de dados dentro do app (IndexedDB): sem servidor e sem conta. */
-const SENHA_ADM = '7828'; // protege só a tela; o código é visível
-
-function banco(modo, acao) {
-  return new Promise((ok, erro) => {
-    const abrir = indexedDB.open('checklist-banco', 1);
-    abrir.onupgradeneeded = () => abrir.result.createObjectStore('vistorias', { keyPath: 'envioId' });
-    abrir.onerror = () => erro(abrir.error);
-    abrir.onsuccess = () => {
-      const db = abrir.result, tx = db.transaction('vistorias', modo);
-      const pedido = acao(tx.objectStore('vistorias'));
-      tx.oncomplete = () => { db.close(); ok(pedido && pedido.result); };
-      tx.onerror = tx.onabort = () => { db.close(); erro(tx.error); };
-    };
-  });
-}
-const listarBanco = async () => (await banco('readonly', s => s.getAll())).sort((a, b) => a.salvoEm - b.salvoEm);
-
-async function gravarNoBanco(p) {
-  await banco('readwrite', s => s.put({ envioId: p.envioId, salvoEm: Date.now(), meu: true, enviado: false,
-    headers: p.headers, rows: p.rows, printerRows: p.printerRows || [] }));
-  mostrarAvisoEnvio();
-  return { status: 'OK' };
-}
-
-// Gera um arquivo com as vistorias deste aparelho e abre o compartilhamento (WhatsApp, e-mail…)
-async function enviarAoAdm() {
-  const meus = (await listarBanco()).filter(r => r.meu);
-  if (!meus.length) { showToast('Nenhuma vistoria salva neste aparelho.', 'info'); return; }
-  const novos = meus.filter(r => !r.enviado);
-  const lote = novos.length ? novos : meus;
-  const arquivo = new File([JSON.stringify({ tipo: 'checklist-ti', vistorias: lote })],
-    `vistorias-${new Date().toISOString().slice(0, 16).replace(/:/g, '-')}.txt`, { type: 'text/plain' });
-  try {
-    if (navigator.canShare?.({ files: [arquivo] })) await navigator.share({ files: [arquivo], title: 'Vistorias TI' });
-    else {
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(arquivo); link.download = arquivo.name; link.click();
-      showToast('Arquivo baixado. Mande para o ADM.', 'info');
-    }
-  } catch (e) { return; } // cancelou o envio
-  for (const r of lote) await banco('readwrite', s => s.put({ ...r, enviado: true }));
-  document.getElementById('avisoEnvio')?.remove();
-}
-
-function mostrarAvisoEnvio() {
-  if (document.getElementById('avisoEnvio')) return;
-  const b = document.createElement('button');
-  b.id = 'avisoEnvio'; b.textContent = 'Enviar ao ADM';
-  b.style.cssText = 'position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 84px);z-index:250;padding:14px;border-radius:12px;background:var(--accent);color:var(--accent-contrast);font-weight:600';
-  b.onclick = enviarAoAdm;
-  document.body.appendChild(b);
-}
-
-async function importarArquivos(arquivos) {
-  const existentes = new Set((await listarBanco()).map(r => r.envioId));
-  let novas = 0, falhas = 0;
-  for (const f of arquivos) {
-    try {
-      const dados = JSON.parse(await f.text());
-      if (dados.tipo !== 'checklist-ti') throw new Error('outro arquivo');
-      for (const r of dados.vistorias) {
-        if (existentes.has(r.envioId)) continue; // repetida
-        if (!r.envioId || !Array.isArray(r.rows) || !Array.isArray(r.printerRows)) throw new Error('inválida');
-        await banco('readwrite', s => s.put({ ...r, meu: false }));
-        existentes.add(r.envioId); novas++;
-      }
-    } catch (e) { falhas++; }
-  }
-  showToast(`${novas} vistoria(s) importada(s)${falhas ? `, ${falhas} arquivo(s) inválido(s)` : ''}.`, falhas ? 'error' : 'success');
-}
-
-const normalizar = s => /^cr/i.test(s) ? 'crit' : /^(aten|warn)/i.test(s) ? 'warn' : /^ok/i.test(s) ? 'ok' : 'na';
-
-function abrirBanco() {
-  if (!State.user.isAdmin) return;
-  document.getElementById('telaBanco')?.remove();
-  const el = (tag, texto, css) => {
-    const n = document.createElement(tag);
-    if (texto !== undefined) n.textContent = texto;
-    if (css) n.style.cssText = css;
-    return n;
-  };
-  const campoCss = 'width:100%;min-width:0;box-sizing:border-box;padding:11px;margin-bottom:8px;border:1px solid var(--border-strong);border-radius:var(--r-md);background:var(--bg-input);color:var(--text-primary);font-size:16px';
-  const botaoCss = 'padding:11px 14px;border:1px solid var(--accent);border-radius:var(--r-md);background:var(--accent);color:var(--accent-contrast);font-weight:600';
-  const cartaoCss = 'background:var(--bg-card);border:1px solid var(--border);border-radius:var(--r-2xl);padding:12px;margin-bottom:10px';
-  const cores = { crit: 'var(--crit)', warn: 'var(--warn)', ok: 'var(--ok)', na: 'var(--text-muted)' };
-  const nomes = { crit: 'CRÍTICO', warn: 'ATENÇÃO', ok: 'OK', na: 'NÃO AVALIADO' };
-
-  const tela = el('div', undefined, 'position:fixed;inset:0;z-index:10000;overflow:auto;background:var(--bg-app);color:var(--text-primary);font:14px/1.45 var(--font-sans)');
-  tela.id = 'telaBanco';
-  const topo = el('div', undefined, 'background:var(--sidebar-bg);color:var(--sidebar-text-strong);padding:calc(env(safe-area-inset-top,0px) + 14px) 16px 14px;display:flex;justify-content:space-between;align-items:center');
-  const titulo = el('div');
-  titulo.append(el('div', 'COORDENAÇÃO DE TI', 'font-size:11px;letter-spacing:2px;color:var(--sidebar-text)'), el('div', 'Dashboard', 'font-size:20px;font-weight:600'));
-  const fechar = el('button', 'Sair', 'padding:8px 14px;border:1px solid var(--sidebar-border);border-radius:var(--r-md);background:var(--sidebar-active);color:var(--sidebar-text-strong)');
-  fechar.onclick = () => { admToken = ''; tela.remove(); };
-  topo.append(titulo, fechar);
-  const corpo = el('div', undefined, 'padding:16px;max-width:760px;margin:0 auto');
-  tela.append(topo, corpo);
-  document.body.appendChild(tela);
-
-  const senha = el('input', undefined, campoCss);
-  senha.type = 'password'; senha.inputMode = 'numeric'; senha.placeholder = 'Senha do ADM';
-  const aviso = el('p', 'Acesso somente do administrador');
-  const entrar = el('button', 'Entrar', botaoCss + ';width:100%');
-  entrar.onclick = async () => {
-    if (senha.value !== SENHA_ADM) { aviso.textContent = 'Senha incorreta'; aviso.style.color = 'var(--crit)'; return; }
-    try { await painel(); } catch (e) { aviso.textContent = `Erro no banco: ${e.message}`; }
-  };
-  senha.onkeydown = e => { if (e.key === 'Enter') entrar.onclick(); };
-  corpo.append(aviso, senha, entrar);
-
-  async function painel() {
-    let registros = await listarBanco();
-    const filtros = {};
-    const status = el('div', '', 'color:var(--text-secondary);margin-bottom:8px');
-    const areaFiltros = el('div', undefined, 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 8px');
-    const conteudo = el('div');
-    const excel = el('button', 'Baixar Excel', botaoCss + ';margin-bottom:12px');
-    [['loja', 'Todas as lojas'], ['regional', 'Todas as regionais'], ['resp', 'Todos os técnicos'], ['secao', 'Todas as seções']].forEach(([k, rotulo]) => {
-      const s = el('select', undefined, campoCss);
-      s.dataset.rotulo = rotulo; s.onchange = () => desenhar();
-      filtros[k] = s; areaFiltros.append(s);
-    });
-    corpo.replaceChildren(status, areaFiltros, excel, conteudo);
-
-    const itens = () => registros.flatMap((r, v) =>
-      r.rows.map(l => ({ v, loja: l[0], data: l[1], resp: l[2], regional: l[3], secao: l[4], item: l[5], st: normalizar(l[6]), obs: l[8] }))
-        .concat(r.printerRows.map(l => ({ v, loja: l[0], data: l[1], resp: l[2], regional: l[3], secao: 'Impressoras', item: `${l[5]} (${l[4]})`, st: normalizar(l[9]), obs: l[10] }))));
-
-    const opcoes = todos => Object.entries(filtros).forEach(([k, s]) => {
-      const atual = s.value;
-      s.replaceChildren(new Option(s.dataset.rotulo, ''), ...[...new Set(todos.map(i => i[k]).filter(Boolean))].sort().map(x => new Option(x, x)));
-      s.value = atual;
-    });
-
-    const bloco = (nome) => { const c = el('div', undefined, cartaoCss); c.append(el('b', nome)); conteudo.append(c); return c; };
-    const barra = (pai, nome, valor, max, texto, cor) => {
-      const linha = el('div', undefined, 'margin-top:8px');
-      const cab = el('div', undefined, 'display:flex;justify-content:space-between;gap:8px');
-      cab.append(el('span', nome), el('span', texto, 'white-space:nowrap;color:var(--text-secondary)'));
-      const trilho = el('div', undefined, 'height:8px;border-radius:99px;background:var(--bg-badge);overflow:hidden');
-      trilho.append(el('div', undefined, `height:100%;width:${max ? valor / max * 100 : 0}%;background:${cor};transition:width .5s ease`));
-      linha.append(cab, trilho); pai.append(linha);
-    };
-
-    let filtrados = [];
-    function desenhar() {
-      const todos = itens();
-      opcoes(todos);
-      filtrados = todos.filter(i => Object.entries(filtros).every(([k, s]) => !s.value || i[k] === s.value));
-      const abertos = new Set([...conteudo.querySelectorAll('details[open]')].map(d => d.dataset.id));
-      conteudo.replaceChildren();
-      const conta = s => filtrados.filter(i => i.st === s).length;
-      const pct = n => filtrados.length ? (n / filtrados.length * 100).toFixed(1).replace('.', ',') + '%' : '0%';
-
-      const kpis = el('div', undefined, 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:10px');
-      [['Vistorias', new Set(filtrados.map(i => i.v)).size, 'var(--text-primary)'], ['Lojas visitadas', new Set(filtrados.map(i => i.loja)).size, 'var(--text-primary)'],
-       ['Itens OK', pct(conta('ok')), cores.ok], ['Críticos', pct(conta('crit')), cores.crit], ['Atenção', pct(conta('warn')), cores.warn], ['Registros', filtrados.length, 'var(--text-primary)']]
-        .forEach(([nome, n, cor]) => {
-          const c = el('div', undefined, cartaoCss + ';margin:0');
-          c.append(el('div', String(n), `font-size:24px;font-weight:600;color:${cor}`), el('div', nome));
-          kpis.append(c);
-        });
-      conteudo.append(kpis);
-
-      const st = bloco('Status dos itens');
-      ['ok', 'warn', 'crit', 'na'].forEach(s => barra(st, nomes[s], conta(s), filtrados.length, String(conta(s)), cores[s]));
-
-      [['loja', 'Críticos por loja'], ['secao', 'Críticos por seção']].forEach(([campo, nome]) => {
-        const c = bloco(nome), grupos = {};
-        filtrados.forEach(i => { const g = grupos[i[campo] || 'Não informado'] ||= { n: 0, crit: 0 }; g.n++; if (i.st === 'crit') g.crit++; });
-        Object.entries(grupos).sort((a, b) => b[1].crit - a[1].crit)
-          .forEach(([g, x]) => barra(c, g, x.crit, x.n, `${x.crit} de ${x.n}`, cores.crit));
-      });
-
-      const rec = bloco('Ocorrências críticas recentes');
-      filtrados.filter(i => i.st === 'crit').reverse().slice(0, 15).forEach(i =>
-        rec.append(el('div', `${i.data} · ${i.loja} · ${i.item}${i.obs ? ' — ' + i.obs : ''} (${i.resp})`, 'padding:8px 0;border-top:1px solid var(--border);margin-top:6px')));
-
-      conteudo.append(el('h3', 'Vistorias', 'margin:16px 0 8px'));
-      const grupos = new Map();
-      filtrados.forEach(i => { if (!grupos.has(i.v)) grupos.set(i.v, []); grupos.get(i.v).push(i); });
-      [...grupos].reverse().forEach(([v, lista]) => {
-        const d = el('details', undefined, cartaoCss), p = lista[0];
-        d.dataset.id = String(v); d.open = abertos.has(String(v));
-        d.append(el('summary', `${p.loja || 'Sem loja'} · ${p.data} · ${p.resp}`));
-        lista.forEach(i => {
-          const linha = el('div', undefined, 'padding:8px 0;border-top:1px solid var(--border);margin-top:6px');
-          linha.append(el('span', nomes[i.st], `font-size:11px;font-weight:600;margin-right:6px;color:${cores[i.st]}`), el('span', `${i.secao} · ${i.item}${i.obs ? ' — ' + i.obs : ''}`));
-          d.append(linha);
-        });
-        conteudo.append(d);
-      });
-    }
-
-    excel.onclick = () => {
-      const wb = XLSX.utils.book_new();
-      const cabImpr = ['Loja', 'Data', 'Responsável', 'Regional', 'S/N', 'Modelo', 'Departamento', 'Fornecedor', 'Impressões', 'Status', 'Observação', 'Horário'];
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([registros[0]?.headers || []].concat(registros.flatMap(r => r.rows))), 'Checklist');
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([cabImpr].concat(registros.flatMap(r => r.printerRows))), 'Impressoras');
-      XLSX.writeFile(wb, 'vistorias.xlsx');
-    };
-
-    const contar = () => { status.textContent = `${registros.length} vistoria(s) no banco deste aparelho`; };
-    const escolher = el('input');
-    escolher.type = 'file'; escolher.multiple = true; escolher.accept = '.txt,text/plain'; escolher.hidden = true;
-    escolher.onchange = async () => {
-      await importarArquivos([...escolher.files]);
-      escolher.value = '';
-      registros = await listarBanco(); desenhar(); contar();
-    };
-    const importar = el('button', 'Importar dos técnicos', botaoCss + ';margin:0 0 12px 8px');
-    importar.onclick = () => escolher.click();
-    excel.after(importar, escolher);
-    desenhar(); contar();
-  }
-}

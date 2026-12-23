@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f2747">
+<meta name="robots" content="noindex">
+<title>Sistema em manutenção | Checklist TI - Tenda</title>
+<link rel="icon" href="logo-brand.png" type="image/png">
+<link rel="stylesheet" href="manutencao.css">
+</head>
+<body>
+<main class="card">
+  <section class="info">
+    <div class="marca"><img src="logo-brand.png" alt="Tenda Atacado"><span>CHECKLIST TI <i>|</i> TENDA</span></div>
+
+    <!-- Sem data configurada em index.html, fica só o texto -->
+    <div class="contador" id="contador">
+      <p class="breve" id="breve">Voltaremos em breve</p>
+      <div class="digitos" id="digitos" role="timer" aria-label="Tempo estimado para o retorno" hidden>
+        <div><b id="d">00</b><small>dias</small></div>
+        <div><b id="h">00</b><small>horas</small></div>
+        <div><b id="m">00</b><small>min</small></div>
+        <div><b id="s">00</b><small>seg</small></div>
+      </div>
+    </div>
+
+    <h1>Sistema em manutenção</h1>
+    <p class="desc">Estamos realizando melhorias para tornar sua experiência ainda melhor. O sistema estará disponível novamente em breve.</p>
+    <p class="status"><span class="ponto" aria-hidden="true"></span>Manutenção em andamento</p>
+    <p class="rodape">Agradecemos pela compreensão.<br><strong>Equipe de Tecnologia da Informação | Tenda</strong></p>
+  </section>
+
+  <section class="arte">
+    <svg viewBox="0 0 520 540" role="img" aria-label="Técnico de TI, em uma escada, instalando um ponto de acesso Wi-Fi ao lado de um rack de rede">
+      <circle cx="270" cy="285" r="225" fill="#e6edf7"/>
+      <ellipse cx="265" cy="496" rx="235" ry="12" fill="#cfd9e8"/>
+
+      <!-- teto, ponto de acesso e sinal -->
+      <rect x="190" y="34" width="250" height="16" rx="8" fill="#0f2747"/>
+      <path d="M300 50h90l-10 22h-70z" fill="#fff" stroke="#b9c6da" stroke-width="3"/>
+      <circle class="led" cx="345" cy="62" r="5" fill="#f57c1f"/>
+      <g class="sinal" fill="none" stroke="#f57c1f" stroke-width="6" stroke-linecap="round">
+        <path d="M404 66q14 14 0 30"/><path d="M420 54q30 28 0 58"/><path d="M436 42q46 42 0 86"/>
+      </g>
+
+      <!-- rack de rede -->
+      <g>
+        <rect x="40" y="262" width="112" height="232" rx="10" fill="#0f2747"/>
+        <g fill="#24466f"><rect x="50" y="276" width="92" height="36" rx="5"/><rect x="50" y="320" width="92" height="36" rx="5"/><rect x="50" y="364" width="92" height="36" rx="5"/><rect x="50" y="408" width="92" height="36" rx="5"/><rect x="50" y="452" width="92" height="28" rx="5"/></g>
+        <g fill="#5ee0a0"><circle class="led" cx="62" cy="294" r="4"/><circle class="led l2" cx="76" cy="294" r="4"/><circle class="led l3" cx="62" cy="382" r="4"/><circle class="led" cx="62" cy="426" r="4"/></g>
+        <g fill="#f57c1f"><circle class="led l3" cx="62" cy="338" r="4"/><circle class="led l2" cx="76" cy="426" r="4"/></g>
+        <g stroke="#8fa6c6" stroke-width="3" stroke-linecap="round"><path d="M96 290h34M96 298h34M96 334h34M96 342h34M96 378h34M96 386h34"/></g>
+      </g>
+
+      <!-- cabo do rack até o teto -->
+      <path class="cabo" d="M150 340C215 360 200 180 250 120S300 75 318 70" fill="none" stroke="#f57c1f" stroke-width="5" stroke-linecap="round"/>
+
+      <!-- perna traseira da escada -->
+      <g stroke="#8796ab" stroke-width="12" stroke-linecap="round"><path d="M330 300L418 490"/><path d="M350 344l-22 4M378 404l-42 6"/></g>
+
+      <!-- técnico -->
+      <g class="tecnico">
+        <!-- pernas e botas -->
+        <path d="M262 296l-14 70 2 46h30l2-44 18-48 8 34-6 30 30 6 12-40-18-58z" fill="#173a68"/>
+        <path d="M248 408h34v14q0 6-6 6h-42q-4-14 14-20z" fill="#3b2a22"/>
+        <path d="M300 382l32 6-2 20q-2 6-8 5l-30-6q-4-14 8-25z" fill="#3b2a22"/>
+        <!-- braço de trás -->
+        <path d="M262 202q-30 24-32 62l20 6q10-30 30-42z" fill="#1d4f91"/>
+        <circle cx="240" cy="277" r="12" fill="#b9774f"/>
+        <!-- tronco -->
+        <path d="M258 206q6-26 40-24l24 6q18 8 14 36l-14 80-62-6q-8-52-2-92z" fill="#2563b0"/>
+        <path d="M282 184l14 26 16-22z" fill="#fff"/>
+        <path d="M296 210l-6 92" stroke="#1d4f91" stroke-width="3"/>
+        <rect x="304" y="232" width="22" height="26" rx="4" fill="#fff"/><rect x="308" y="237" width="14" height="4" rx="2" fill="#f57c1f"/>
+        <path d="M258 288l66 7-3 18-64-6z" fill="#0f2747"/>
+        <rect x="264" y="296" width="20" height="28" rx="4" fill="#f57c1f"/>
+        <!-- cabeça -->
+        <rect x="291" y="164" width="22" height="28" rx="9" fill="#a96a45"/>
+        <ellipse cx="308" cy="146" rx="31" ry="34" fill="#c4845a"/>
+        <path d="M277 148q-4-34 27-38l4 12q-18 4-20 36z" fill="#2b1d18"/>
+        <path d="M275 134q0-34 34-34t33 30z" fill="#0f2747"/>
+        <path d="M322 122q28-2 36 12l-34 2z" fill="#0f2747"/>
+        <circle cx="310" cy="112" r="6" fill="#f57c1f"/>
+        <circle cx="322" cy="145" r="3.5" fill="#2b1d18"/>
+        <path d="M315 136q7-4 14 0" fill="none" stroke="#2b1d18" stroke-width="3" stroke-linecap="round"/>
+        <path d="M314 162q9 8 18 0" fill="none" stroke="#7a3f28" stroke-width="3" stroke-linecap="round"/>
+        <ellipse cx="294" cy="150" rx="6" ry="9" fill="#b9774f"/>
+        <!-- braço que instala o equipamento -->
+        <g class="braco">
+          <path d="M314 196q36-4 42-40l8-50-24-4-12 48q-6 14-24 18z" fill="#2563b0"/>
+          <path d="M338 104l28 4-3 15-28-5z" fill="#1d4f91"/>
+          <path d="M342 106l2-24q2-12 14-12t10 14l-6 24z" fill="#c4845a"/>
+        </g>
+      </g>
+
+      <!-- escada (frente) -->
+      <g stroke="#aab7ca" stroke-width="14" stroke-linecap="round">
+        <path d="M304 300L212 490M330 300l34 190"/>
+      </g>
+      <g stroke="#687890" stroke-width="10" stroke-linecap="round"><path d="M284 342h54M263 386h82M241 430h112"/></g>
+      <rect x="290" y="288" width="54" height="16" rx="6" fill="#687890"/>
+
+      <!-- notebook e caixa de ferramentas -->
+      <rect x="418" y="432" width="72" height="48" rx="6" fill="#0f2747"/><rect x="425" y="439" width="58" height="34" rx="3" fill="#dbe7f8"/>
+      <path d="M433 449l8 7-8 7M448 464h16" fill="none" stroke="#2563b0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M406 480h96l-6 14h-84z" fill="#8796ab"/>
+      <path d="M170 460v-12h34v12" fill="none" stroke="#0f2747" stroke-width="6"/>
+      <rect x="160" y="458" width="56" height="36" rx="6" fill="#f57c1f"/><rect x="160" y="470" width="56" height="5" fill="#c95f0c"/>
+    </svg>
+  </section>
+</main>
+<script src="manutencao.js"></script>
+</body>
+</html>

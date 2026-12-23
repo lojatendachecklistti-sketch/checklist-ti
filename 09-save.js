@@ -101,7 +101,6 @@ async function doSave() {
 
   const request = {
     action: 'saveChecklist',
-    envioId: `${Date.now()}-${Math.random().toString(36).slice(2,10)}`,
     sheetName: 'Checklist TI Lojas',
     headers: buildSpreadsheetHeaders(),
     rows: buildChecklistRows(payload),
@@ -117,16 +116,17 @@ async function doSave() {
 
   SaveStatus.set('syncing');
   try {
-    showToast('Salvando no app...', 'info');
+    showToast('Sincronizando com a planilha...', 'info');
     await postBackend(request);
     cancelDraftWrite();
     localStorage.removeItem('checklist-draft');
     SaveStatus.set('synced');
-    showToast(`Vistoria salva no app: ${payload.itens.length} itens + ${payload.impressoras.length} impressora(s).`, 'success');
+    showToast(`Vistoria sincronizada: ${payload.itens.length} itens + ${payload.impressoras.length} impressora(s).`, 'success');
+    maybeAutoSendEmailFromSave();
   } catch (e) {
     enqueuePendingSave(request);
     SaveStatus.set('queued');
-    showToast(`Não foi enviado (${e.message}). Salvo neste aparelho e colocado na fila.`, 'error');
+    showToast('Sem conexão com o servidor. Dados salvos localmente e colocados na fila de sincronização.', 'error');
   } finally {
     btn.classList.remove('loading'); btn.innerHTML = original;
     OperationLock.release('save');

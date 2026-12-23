@@ -2,8 +2,8 @@
 "use strict";
 // Estado e lógica principal da aplicação
 
-const DEFAULT_URL = ''; // o banco fica dentro do app
-const BACKEND_URL_KEY = 'ti-backend-url-v2'; // ignora a URL antiga gravada nos aparelhos
+const DEFAULT_URL = "https://defaultd685b1be26d44fc289b26333f4469d.11.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/8d132a623ef64376b6392fd620b80610/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=m99ubwzbeHbjhPto-135KY1zl1x5q9PG67oJXPlYaJI";
+const BACKEND_URL_KEY = 'ti-backend-url';
 const PENDING_QUEUE_KEY = 'ti-pending-queue';
 
 

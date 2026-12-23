@@ -33,25 +33,3 @@
 .kbd-list dt { display: inline-flex; gap: 4px; order: 2; }
 .kbd-list dd { color: var(--text-secondary); }
 .kbd-list kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 6px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: var(--r-sm); background: var(--bg-surface); color: var(--text-primary); font: var(--fw-medium) 12px/1 var(--font-mono); }
-
-/* ===== Animações fluidas (desligadas se o aparelho pedir menos movimento) ===== */
-@media (prefers-reduced-motion: no-preference) {
-  @keyframes surgir { from { opacity: 0; translate: 0 14px; } to { opacity: 1; translate: 0 0; } }
-  @keyframes entrarTela { from { opacity: 0; translate: 0 32px; } to { opacity: 1; translate: 0 0; } }
-
-  button { transition: scale .15s ease, filter .2s ease, background-color .2s ease, color .2s ease, border-color .2s ease; }
-  button:active:not(:disabled) { scale: .95; }
-  input, select, textarea { transition: border-color .2s ease, box-shadow .2s ease; }
-  details[open] > :not(summary) { animation: surgir .3s ease backwards; }
-
-  #telaBanco { animation: entrarTela .35s cubic-bezier(.2,.8,.2,1) backwards; }
-  #telaBanco > div:last-child > * { animation: surgir .4s cubic-bezier(.2,.8,.2,1) backwards; }
-  #telaBanco > div:last-child > *:nth-child(2) { animation-delay: .05s; }
-  #telaBanco > div:last-child > *:nth-child(3) { animation-delay: .1s; }
-  #telaBanco > div:last-child > *:nth-child(4) { animation-delay: .15s; }
-  #telaBanco > div:last-child > *:nth-child(5) { animation-delay: .2s; }
-  #telaBanco details { animation: surgir .4s ease backwards; }
-  #telaBanco details:nth-child(2) { animation-delay: .06s; }
-  #telaBanco details:nth-child(3) { animation-delay: .12s; }
-  #telaBanco details:nth-child(n+4) { animation-delay: .18s; }
-}
