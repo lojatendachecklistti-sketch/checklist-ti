@@ -359,12 +359,6 @@ async function postBackend(payload) {
   return gravarNoBanco(payload);
 }
 
-function ensureGitHubToken() {
-  if (localStorage.getItem(GH_TOKEN_KEY)) return;
-  const token = (window.prompt('Cole a chave de acesso do GitHub (só na primeira vez):') || '').trim();
-  if (token) localStorage.setItem(GH_TOKEN_KEY, token);
-}
-
 let retryRunning = false;
 async function retryPendingSaves(silent = false) {
   if (retryRunning) return;
@@ -395,7 +389,9 @@ async function retryPendingSaves(silent = false) {
   }
 }
 
-// Tenta esvaziar a fila ao abrir o app e ao voltar para ele
+// Tenta esvaziar a fila ao abrir o app, ao voltar para ele, ao reconectar e a cada 30 s
+window.addEventListener('online', () => retryPendingSaves(true));
+setInterval(() => { if (!document.hidden && navigator.onLine) retryPendingSaves(true); }, 30000);
 window.addEventListener('load', () => setTimeout(() => retryPendingSaves(true), 4000));
 document.addEventListener('visibilitychange', () => { if (!document.hidden && navigator.onLine) retryPendingSaves(true); });
 
@@ -847,92 +843,52 @@ Gerado em: ${new Date().toLocaleString('pt-BR')}`;
 }
 
 
-/* Banco de dados em um único Excel no GitHub (dados/vistorias.xlsx) e tela do ADM */
-const DB_PATH = 'contents/vistorias.xlsx';
+/* Banco de dados no Firebase (Firestore): técnicos só enviam, somente o ADM lê. */
+const FS_RAIZ = () => `projects/${FIREBASE.projectId}/databases/(default)/documents`;
+const FS_URL = () => `https://firestore.googleapis.com/v1/${FS_RAIZ()}`;
+const bancoConfigurado = () => !FIREBASE.apiKey.startsWith('COLE') && !FIREBASE.projectId.startsWith('COLE');
 
-async function ghFetch(path, options = {}) {
-  const token = localStorage.getItem(GH_TOKEN_KEY);
-  if (!token) throw new Error('SEM_CHAVE_DE_ACESSO');
-  const res = await fetch(`${DEFAULT_URL}/${path}`, { ...options, cache: 'no-store',
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' } });
-  if (res.status === 401) localStorage.removeItem(GH_TOKEN_KEY);
-  return res;
-}
-
-async function lerBanco() {
-  const meta = await ghFetch(DB_PATH);
-  if (meta.status === 404) {
-    // confirma que o repositório existe e a chave o enxerga
-    const repo = await ghFetch('git/refs');
-    if (!repo.ok) throw new Error(`Repositório inacessível (GitHub ${repo.status})`);
-    return { sha: undefined, wb: XLSX.utils.book_new() };
-  }
-  if (!meta.ok) throw new Error(`GitHub ${meta.status}`);
-  const { sha } = await meta.json();
-  const blob = await ghFetch(`git/blobs/${sha}`); // funciona também acima de 1 MB
-  if (!blob.ok) throw new Error(`GitHub ${blob.status}`);
-  const { content } = await blob.json();
-  return { sha, wb: XLSX.read(content.replace(/\s/g, ''), { type: 'base64' }) };
-}
-
-const linhasDaAba = (wb, nome) => wb.Sheets[nome]
-  ? XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, defval: '' }) : [];
-
-function acrescentar(wb, nome, cabecalho, novas, envioId) {
-  if (!novas || !novas.length) return false;
-  const atuais = linhasDaAba(wb, nome);
-  if (atuais.some(r => r[cabecalho.length] === envioId)) return false; // já gravado
-  if (!atuais.length) atuais.push([...cabecalho, 'EnvioID']);
-  const ws = XLSX.utils.aoa_to_sheet(atuais.concat(novas.map(l => [...l.map(v => String(v ?? '')), envioId])));
-  if (!wb.Sheets[nome]) wb.SheetNames.push(nome);
-  wb.Sheets[nome] = ws;
-  return true;
-}
-
-// Se outro celular gravar no meio do caminho, o GitHub recusa: relê e tenta de novo
+// Cria o registro (sem login). O horário é o do servidor; reenviar o mesmo envioId não duplica.
 async function gravarNoBanco(p) {
-  for (let tentativa = 1; tentativa <= 8; tentativa++) {
-    const { sha, wb } = await lerBanco();
-    const a = acrescentar(wb, 'Checklist', p.headers, p.rows, p.envioId);
-    const b = acrescentar(wb, 'Impressoras', p.printerHeaders, p.printerRows, p.envioId);
-    if (!a && !b) return { status: 'OK' };
-    const res = await ghFetch(DB_PATH, { method: 'PUT', body: JSON.stringify({
-      message: `Vistoria ${p.summary?.loja || ''} ${p.summary?.data || ''}`,
-      content: XLSX.write(wb, { bookType: 'xlsx', type: 'base64', compression: true }),
-      sha }) });
-    if (res.ok) return { status: 'OK' };
-    if (res.status !== 409 && res.status !== 422) throw new Error(`GitHub ${res.status}`);
-    await new Promise(r => setTimeout(r, tentativa * 700 + Math.random() * 800));
-  }
-  throw new Error('PLANILHA_OCUPADA');
+  if (!bancoConfigurado()) throw new Error('BANCO_NAO_CONFIGURADO');
+  const dados = JSON.stringify({ headers: p.headers, rows: p.rows, printerRows: p.printerRows || [] });
+  const res = await fetch(`${FS_URL()}:commit?key=${FIREBASE.apiKey}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ writes: [{
+      update: { name: `${FS_RAIZ()}/vistorias/${encodeURIComponent(p.envioId)}`, fields: { dados: { stringValue: dados } } },
+      updateTransforms: [{ fieldPath: 'recebidoEm', setToServerValue: 'REQUEST_TIME' }],
+      currentDocument: { exists: false }
+    }] })
+  });
+  if (res.ok || res.status === 409) return { status: 'OK' };
+  throw new Error(`Banco ${res.status}`);
 }
 
-/* Painel da Coordenação (senha 7828). Obs.: a senha só protege a tela, pois o código é visível. */
-const SENHA_COORD = '7828';
-
-function vistoriasDoGitHub(wb) {
-  const grupos = new Map();
-  for (const nome of ['Checklist', 'Impressoras']) {
-    for (const r of linhasDaAba(wb, nome).slice(1)) {
-      const id = r[r.length - 1];
-      if (!grupos.has(id)) grupos.set(id, { loja: r[0], data: r[1], resp: r[2], itens: [] });
-      grupos.get(id).itens.push(nome === 'Checklist'
-        ? { titulo: `${r[4]} · ${r[5]}`, status: r[6], obs: r[8] }
-        : { titulo: `Impressora ${r[4]} (${r[5]})`, status: r[9], obs: r[10] });
-    }
-  }
-  return [...grupos.values()].reverse();
+let admToken = '';
+async function loginAdm(email, password) {
+  const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${FIREBASE.apiKey}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, returnSecureToken: true }) });
+  if (!res.ok) throw new Error('E-mail ou senha incorretos');
+  admToken = (await res.json()).idToken;
 }
 
-function vistoriasDoAparelho() {
-  return loadSavedSubmissions().map(s => ({
-    loja: s.loja, data: s.data, resp: s.responsavel,
-    itens: (s.itens || []).map(i => ({ titulo: `${i.secao} · ${i.item}`, status: i.status, obs: i.observacao }))
-      .concat((s.impressoras || []).map(i => ({ titulo: `Impressora ${i.serie} (${i.modelo})`, status: i.status, obs: i.observacao })))
-  }));
+// Busca só o que chegou depois de "desde", para gastar pouca cota
+async function buscarNovos(desde) {
+  const q = { from: [{ collectionId: 'vistorias' }], orderBy: [{ field: { fieldPath: 'recebidoEm' } }] };
+  if (desde) q.where = { fieldFilter: { field: { fieldPath: 'recebidoEm' }, op: 'GREATER_THAN', value: { timestampValue: desde } } };
+  const res = await fetch(`${FS_URL()}:runQuery`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admToken}` },
+    body: JSON.stringify({ structuredQuery: q }) });
+  if (!res.ok) throw new Error(res.status === 403 ? 'Este usuário não é o ADM' : res.status === 401 ? 'Sessão expirada, entre novamente' : `Banco ${res.status}`);
+  return (await res.json()).filter(r => r.document).map(r => ({
+    ...JSON.parse(r.document.fields.dados.stringValue), recebidoEm: r.document.fields.recebidoEm.timestampValue }));
 }
+
+const normalizar = s => /^cr/i.test(s) ? 'crit' : /^(aten|warn)/i.test(s) ? 'warn' : /^ok/i.test(s) ? 'ok' : 'na';
 
 function abrirBanco() {
+  if (!State.user.isAdmin) return;
   document.getElementById('telaBanco')?.remove();
   const el = (tag, texto, css) => {
     const n = document.createElement(tag);
@@ -940,99 +896,142 @@ function abrirBanco() {
     if (css) n.style.cssText = css;
     return n;
   };
-  const campoCss = 'width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a;font-size:16px';
-  const botaoCss = 'padding:11px 14px;border:0;border-radius:10px;background:#0b2a5b;color:#fff;font-weight:600;font-size:14px';
-  const tela = el('div', undefined, 'position:fixed;inset:0;z-index:10000;overflow:auto;background:#eef2f7;color:#0f172a;font-size:14px');
+  const campoCss = 'width:100%;min-width:0;box-sizing:border-box;padding:11px;margin-bottom:8px;border:1px solid var(--border-strong);border-radius:var(--r-md);background:var(--bg-input);color:var(--text-primary);font-size:16px';
+  const botaoCss = 'padding:11px 14px;border:1px solid var(--accent);border-radius:var(--r-md);background:var(--accent);color:var(--accent-contrast);font-weight:600';
+  const cartaoCss = 'background:var(--bg-card);border:1px solid var(--border);border-radius:var(--r-2xl);padding:12px;margin-bottom:10px';
+  const cores = { crit: 'var(--crit)', warn: 'var(--warn)', ok: 'var(--ok)', na: 'var(--text-muted)' };
+  const nomes = { crit: 'CRÍTICO', warn: 'ATENÇÃO', ok: 'OK', na: 'NÃO AVALIADO' };
+
+  const tela = el('div', undefined, 'position:fixed;inset:0;z-index:10000;overflow:auto;background:var(--bg-app);color:var(--text-primary);font:14px/1.45 var(--font-sans)');
   tela.id = 'telaBanco';
-  const topo = el('div', undefined, 'background:#0b2a5b;color:#fff;border-bottom:4px solid #f59e0b;padding:calc(env(safe-area-inset-top,0px) + 14px) 16px 14px;display:flex;justify-content:space-between;align-items:center');
+  const topo = el('div', undefined, 'background:var(--sidebar-bg);color:var(--sidebar-text-strong);padding:calc(env(safe-area-inset-top,0px) + 14px) 16px 14px;display:flex;justify-content:space-between;align-items:center');
   const titulo = el('div');
-  titulo.append(el('div', 'COORDENAÇÃO DE TI', 'font-size:11px;letter-spacing:2px;color:#fbbf24'), el('div', 'Painel de vistorias', 'font-size:20px;font-weight:700'));
-  const fechar = el('button', 'Sair', 'padding:8px 14px;border:1px solid #ffffff66;border-radius:8px;background:none;color:#fff');
-  fechar.onclick = () => tela.remove();
+  titulo.append(el('div', 'COORDENAÇÃO DE TI', 'font-size:11px;letter-spacing:2px;color:var(--sidebar-text)'), el('div', 'Dashboard', 'font-size:20px;font-weight:600'));
+  const fechar = el('button', 'Sair', 'padding:8px 14px;border:1px solid var(--sidebar-border);border-radius:var(--r-md);background:var(--sidebar-active);color:var(--sidebar-text-strong)');
+  fechar.onclick = () => { admToken = ''; tela.remove(); };
   topo.append(titulo, fechar);
-  const corpo = el('div', undefined, 'padding:16px;max-width:720px;margin:0 auto');
+  const corpo = el('div', undefined, 'padding:16px;max-width:760px;margin:0 auto');
   tela.append(topo, corpo);
   document.body.appendChild(tela);
 
-  const senha = el('input', undefined, campoCss + ';text-align:center;letter-spacing:8px');
-  senha.type = 'password'; senha.inputMode = 'numeric'; senha.maxLength = 4;
-  const aviso = el('p', 'Digite a senha da coordenação', 'text-align:center');
-  const entrar = el('button', 'Entrar', botaoCss + ';width:100%;margin-top:10px');
-  entrar.onclick = () => {
-    if (senha.value === SENHA_COORD) return mostrarPainel();
-    aviso.textContent = 'Senha incorreta'; aviso.style.color = '#b91c1c'; senha.value = '';
+  const email = el('input', undefined, campoCss), senha = el('input', undefined, campoCss);
+  email.type = 'email'; email.value = State.user.email || ''; email.placeholder = 'E-mail do ADM';
+  senha.type = 'password'; senha.placeholder = 'Senha do ADM';
+  const aviso = el('p', bancoConfigurado() ? 'Acesso somente do administrador' : 'Banco ainda não configurado no 03-config.js');
+  const entrar = el('button', 'Entrar', botaoCss + ';width:100%');
+  entrar.onclick = async () => {
+    entrar.disabled = true;
+    try { await loginAdm(email.value.trim(), senha.value); await painel(); }
+    catch (e) { aviso.textContent = e.message; aviso.style.color = 'var(--crit)'; entrar.disabled = false; }
   };
   senha.onkeydown = e => { if (e.key === 'Enter') entrar.onclick(); };
-  corpo.append(aviso, senha, entrar);
-  senha.focus();
+  corpo.append(aviso, email, senha, entrar);
 
-  async function mostrarPainel() {
-    corpo.replaceChildren(el('p', 'Carregando…'));
-    let todas, wb, origem;
-    if (localStorage.getItem(GH_TOKEN_KEY)) {
-      try {
-        ({ wb } = await lerBanco());
-        todas = vistoriasDoGitHub(wb);
-        origem = 'Dados de todos os aparelhos (GitHub).';
-      } catch (e) { origem = `GitHub indisponível (${e.message}). Mostrando só este aparelho.`; }
-    } else origem = 'Mostrando só as vistorias deste aparelho.';
-    if (!todas) todas = vistoriasDoAparelho();
+  async function painel() {
+    const registros = await buscarNovos();
+    const filtros = {};
+    const status = el('div', '', 'color:var(--text-secondary);margin-bottom:8px');
+    const areaFiltros = el('div', undefined, 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 8px');
+    const conteudo = el('div');
+    const excel = el('button', 'Baixar Excel', botaoCss + ';margin-bottom:12px');
+    [['loja', 'Todas as lojas'], ['regional', 'Todas as regionais'], ['resp', 'Todos os técnicos'], ['secao', 'Todas as seções']].forEach(([k, rotulo]) => {
+      const s = el('select', undefined, campoCss);
+      s.dataset.rotulo = rotulo; s.onchange = () => desenhar();
+      filtros[k] = s; areaFiltros.append(s);
+    });
+    corpo.replaceChildren(status, areaFiltros, excel, conteudo);
 
-    const todos = todas.flatMap(v => v.itens);
-    const kpis = el('div', undefined, 'display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:12px 0');
-    [['Vistorias', todas.length, '#0b2a5b'], ['Lojas', new Set(todas.map(v => v.loja)).size, '#0b2a5b'],
-     ['Críticos', todos.filter(i => i.status === 'crit').length, '#b91c1c'], ['Atenção', todos.filter(i => i.status === 'warn').length, '#b45309']]
-      .forEach(([nome, n, cor]) => {
-        const c = el('div', undefined, `background:#fff;border-radius:12px;padding:12px;border-left:5px solid ${cor}`);
-        c.append(el('div', String(n), `font-size:26px;font-weight:700;color:${cor}`), el('div', nome));
-        kpis.append(c);
+    const itens = () => registros.flatMap((r, v) =>
+      r.rows.map(l => ({ v, loja: l[0], data: l[1], resp: l[2], regional: l[3], secao: l[4], item: l[5], st: normalizar(l[6]), obs: l[8] }))
+        .concat(r.printerRows.map(l => ({ v, loja: l[0], data: l[1], resp: l[2], regional: l[3], secao: 'Impressoras', item: `${l[5]} (${l[4]})`, st: normalizar(l[9]), obs: l[10] }))));
+
+    const opcoes = todos => Object.entries(filtros).forEach(([k, s]) => {
+      const atual = s.value;
+      s.replaceChildren(new Option(s.dataset.rotulo, ''), ...[...new Set(todos.map(i => i[k]).filter(Boolean))].sort().map(x => new Option(x, x)));
+      s.value = atual;
+    });
+
+    const bloco = (nome) => { const c = el('div', undefined, cartaoCss); c.append(el('b', nome)); conteudo.append(c); return c; };
+    const barra = (pai, nome, valor, max, texto, cor) => {
+      const linha = el('div', undefined, 'margin-top:8px');
+      const cab = el('div', undefined, 'display:flex;justify-content:space-between;gap:8px');
+      cab.append(el('span', nome), el('span', texto, 'white-space:nowrap;color:var(--text-secondary)'));
+      const trilho = el('div', undefined, 'height:8px;border-radius:99px;background:var(--bg-badge);overflow:hidden');
+      trilho.append(el('div', undefined, `height:100%;width:${max ? valor / max * 100 : 0}%;background:${cor};transition:width .5s ease`));
+      linha.append(cab, trilho); pai.append(linha);
+    };
+
+    let filtrados = [];
+    function desenhar() {
+      const todos = itens();
+      opcoes(todos);
+      filtrados = todos.filter(i => Object.entries(filtros).every(([k, s]) => !s.value || i[k] === s.value));
+      const abertos = new Set([...conteudo.querySelectorAll('details[open]')].map(d => d.dataset.id));
+      conteudo.replaceChildren();
+      const conta = s => filtrados.filter(i => i.st === s).length;
+      const pct = n => filtrados.length ? (n / filtrados.length * 100).toFixed(1).replace('.', ',') + '%' : '0%';
+
+      const kpis = el('div', undefined, 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:10px');
+      [['Vistorias', new Set(filtrados.map(i => i.v)).size, 'var(--text-primary)'], ['Lojas visitadas', new Set(filtrados.map(i => i.loja)).size, 'var(--text-primary)'],
+       ['Itens OK', pct(conta('ok')), cores.ok], ['Críticos', pct(conta('crit')), cores.crit], ['Atenção', pct(conta('warn')), cores.warn], ['Registros', filtrados.length, 'var(--text-primary)']]
+        .forEach(([nome, n, cor]) => {
+          const c = el('div', undefined, cartaoCss + ';margin:0');
+          c.append(el('div', String(n), `font-size:24px;font-weight:600;color:${cor}`), el('div', nome));
+          kpis.append(c);
+        });
+      conteudo.append(kpis);
+
+      const st = bloco('Status dos itens');
+      ['ok', 'warn', 'crit', 'na'].forEach(s => barra(st, nomes[s], conta(s), filtrados.length, String(conta(s)), cores[s]));
+
+      [['loja', 'Críticos por loja'], ['secao', 'Críticos por seção']].forEach(([campo, nome]) => {
+        const c = bloco(nome), grupos = {};
+        filtrados.forEach(i => { const g = grupos[i[campo] || 'Não informado'] ||= { n: 0, crit: 0 }; g.n++; if (i.st === 'crit') g.crit++; });
+        Object.entries(grupos).sort((a, b) => b[1].crit - a[1].crit)
+          .forEach(([g, x]) => barra(c, g, x.crit, x.n, `${x.crit} de ${x.n}`, cores.crit));
       });
 
-    const barra = el('div', undefined, 'display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap');
-    const excel = el('button', 'Baixar Excel', botaoCss);
-    excel.onclick = () => {
-      let arquivo = wb;
-      if (!arquivo) {
-        arquivo = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(arquivo, XLSX.utils.aoa_to_sheet([['Loja', 'Data', 'Responsável', 'Item', 'Status', 'Observação']]
-          .concat(todas.flatMap(v => v.itens.map(i => [v.loja, v.data, v.resp, i.titulo, i.status, i.obs])))), 'Checklist');
-      }
-      XLSX.writeFile(arquivo, 'vistorias.xlsx');
-    };
-    const conectar = el('button', 'Conectar GitHub', botaoCss + ';background:#475569');
-    conectar.onclick = () => {
-      const campo = el('input', undefined, campoCss), ok = el('button', 'Salvar chave', botaoCss);
-      campo.type = 'password'; campo.placeholder = 'Cole a chave do GitHub';
-      ok.onclick = () => { if (campo.value.trim()) { localStorage.setItem(GH_TOKEN_KEY, campo.value.trim()); mostrarPainel(); } };
-      conectar.replaceWith(campo, ok);
-    };
-    barra.append(excel, conectar);
+      const rec = bloco('Ocorrências críticas recentes');
+      filtrados.filter(i => i.st === 'crit').reverse().slice(0, 15).forEach(i =>
+        rec.append(el('div', `${i.data} · ${i.loja} · ${i.item}${i.obs ? ' — ' + i.obs : ''} (${i.resp})`, 'padding:8px 0;border-top:1px solid var(--border);margin-top:6px')));
 
-    const busca = el('input', undefined, campoCss);
-    busca.placeholder = 'Buscar loja, data ou responsável';
-    const lista = el('div', undefined, 'margin-top:12px');
-    const cores = { crit: '#b91c1c', warn: '#b45309', ok: '#15803d' };
-    const nomes = { crit: 'CRÍTICO', warn: 'ATENÇÃO', ok: 'OK' };
-    const mostrar = () => {
-      const q = busca.value.toLowerCase();
-      const achadas = todas.filter(v => `${v.loja} ${v.data} ${v.resp}`.toLowerCase().includes(q));
-      lista.replaceChildren(...(achadas.length ? achadas.map(v => {
-        const crit = v.itens.filter(i => i.status === 'crit').length;
-        const d = el('details', undefined, `background:#fff;border-radius:12px;padding:12px;margin-bottom:10px;border-left:5px solid ${crit ? cores.crit : cores.ok}`);
-        const s = el('summary');
-        s.append(el('b', v.loja || 'Sem loja'), el('div', `${v.data} · ${v.resp} · ${crit} crítico(s)`, 'color:#475569'));
-        d.append(s);
-        v.itens.forEach(i => {
-          const linha = el('div', undefined, 'padding:8px 0;border-top:1px solid #e2e8f0;margin-top:6px');
-          linha.append(el('span', nomes[i.status] || i.status, `font-size:11px;font-weight:700;margin-right:6px;color:${cores[i.status] || '#475569'}`),
-            el('span', `${i.titulo}${i.obs ? ' — ' + i.obs : ''}`));
+      conteudo.append(el('h3', 'Vistorias', 'margin:16px 0 8px'));
+      const grupos = new Map();
+      filtrados.forEach(i => { if (!grupos.has(i.v)) grupos.set(i.v, []); grupos.get(i.v).push(i); });
+      [...grupos].reverse().forEach(([v, lista]) => {
+        const d = el('details', undefined, cartaoCss), p = lista[0];
+        d.dataset.id = String(v); d.open = abertos.has(String(v));
+        d.append(el('summary', `${p.loja || 'Sem loja'} · ${p.data} · ${p.resp}`));
+        lista.forEach(i => {
+          const linha = el('div', undefined, 'padding:8px 0;border-top:1px solid var(--border);margin-top:6px');
+          linha.append(el('span', nomes[i.st], `font-size:11px;font-weight:600;margin-right:6px;color:${cores[i.st]}`), el('span', `${i.secao} · ${i.item}${i.obs ? ' — ' + i.obs : ''}`));
           d.append(linha);
         });
-        return d;
-      }) : [el('p', 'Nenhuma vistoria encontrada.')]));
+        conteudo.append(d);
+      });
+    }
+
+    excel.onclick = () => {
+      const wb = XLSX.utils.book_new();
+      const cabImpr = ['Loja', 'Data', 'Responsável', 'Regional', 'S/N', 'Modelo', 'Departamento', 'Fornecedor', 'Impressões', 'Status', 'Observação', 'Horário'];
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([registros[0]?.headers || []].concat(registros.flatMap(r => r.rows))), 'Checklist');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([cabImpr].concat(registros.flatMap(r => r.printerRows))), 'Impressoras');
+      XLSX.writeFile(wb, 'vistorias.xlsx');
     };
-    busca.oninput = mostrar;
-    corpo.replaceChildren(el('div', origem, 'color:#475569'), kpis, barra, busca, lista);
-    mostrar();
+
+    const marcar = () => { status.textContent = `Atualizado às ${new Date().toLocaleTimeString('pt-BR')}`; };
+    desenhar(); marcar();
+    let ocupado = false;
+    const relogio = setInterval(async () => {
+      if (!tela.isConnected) return clearInterval(relogio);
+      if (document.hidden || ocupado) return;
+      ocupado = true;
+      try {
+        const novos = await buscarNovos(registros.at(-1)?.recebidoEm);
+        if (novos.length) { registros.push(...novos); desenhar(); }
+        marcar();
+      } catch (e) { status.textContent = `Sem atualização: ${e.message}`; }
+      ocupado = false;
+    }, 10000);
   }
 }

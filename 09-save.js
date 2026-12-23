@@ -115,7 +115,6 @@ async function doSave() {
     extras: window.Pro ? Pro.exportExtras() : undefined
   };
 
-  ensureGitHubToken();
   SaveStatus.set('syncing');
   try {
     showToast('Sincronizando com a planilha...', 'info');
